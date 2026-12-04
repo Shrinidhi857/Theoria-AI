@@ -1,0 +1,127 @@
+name: Deploy Backend to AWS EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag (defaults to short commit SHA if left empty)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-eks-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, Push to ECR & Deploy to EKS
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set image tag
+        id: vars
+        run: |
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${GITHUB_SHA::7}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Backend image to ECR
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_BACKEND_REPOSITORY }}:${{ steps.vars.outputs.tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Update kubeconfig for EKS
+        run: |
+          aws eks update-kubeconfig --region "${{ secrets.AWS_REGION }}" --name "${{ secrets.EKS_CLUSTER_NAME }}"
+
+      - name: Ensure namespace exists
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+
+      - name: Sync Kubernetes Secret (theoria-secrets) from GitHub Secrets
+        run: |
+          kubectl create secret generic theoria-secrets \
+            --namespace theoria-ai \
+            --from-literal=DATABASE_URL="${{ secrets.DATABASE_URL }}" \
+            --from-literal=SECRET_KEY="${{ secrets.SECRET_KEY }}" \
+            --from-literal=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --from-literal=GEMINI_API_KEY_BACKUP="${{ secrets.GEMINI_API_KEY_BACKUP }}" \
+            --from-literal=GOOGLE_CLIENT_ID="${{ secrets.GOOGLE_CLIENT_ID }}" \
+            --from-literal=GOOGLE_CLIENT_SECRET="${{ secrets.GOOGLE_CLIENT_SECRET }}" \
+            --from-literal=AWS_ACCESS_KEY_ID="${{ secrets.S3_AWS_ACCESS_KEY_ID }}" \
+            --from-literal=AWS_SECRET_ACCESS_KEY="${{ secrets.S3_AWS_SECRET_ACCESS_KEY }}" \
+            --from-literal=NEO4J_URI="${{ secrets.NEO4J_URI }}" \
+            --from-literal=NEO4J_USERNAME="${{ secrets.NEO4J_USERNAME }}" \
+            --from-literal=NEO4J_PASSWORD="${{ secrets.NEO4J_PASSWORD }}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Inject deployment configuration and ECR image via Kustomize
+        working-directory: k8s
+        run: |
+          python3 - <<'EOF'
+          import os, pathlib
+
+          cfg = pathlib.Path("configmap.yaml").read_text()
+          cfg = cfg.replace('["https://theoria-ai.vercel.app","https://theoria.example.com"]', os.environ["BACKEND_CORS_ORIGINS"])
+          cfg = cfg.replace("theoria-ai-videos-prod", os.environ["AWS_S3_BUCKET"])
+          cfg = cfg.replace("us-east-1", os.environ["AWS_REGION"])
+          if os.environ.get("AWS_S3_CUSTOM_DOMAIN"):
+              cfg = cfg.replace('AWS_S3_CUSTOM_DOMAIN: ""', f'AWS_S3_CUSTOM_DOMAIN: "{os.environ["AWS_S3_CUSTOM_DOMAIN"]}"')
+          pathlib.Path("configmap.yaml").write_text(cfg)
+
+          ing = pathlib.Path("ingress/ingress.yaml").read_text()
+          ing = ing.replace("arn:aws:acm:us-east-1:123456789012:certificate/CHANGE_ME", os.environ["ACM_CERTIFICATE_ARN"])
+          ing = ing.replace("api.theoria.example.com", os.environ["API_DOMAIN"])
+          pathlib.Path("ingress/ingress.yaml").write_text(ing)
+
+          sa = pathlib.Path("service-account.yaml").read_text()
+          sa = sa.replace("arn:aws:iam::123456789012:role/theoria-ai-backend-role", os.environ["EKS_BACKEND_ROLE_ARN"])
+          pathlib.Path("service-account.yaml").write_text(sa)
+          EOF
+
+          kustomize_img="${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_BACKEND_REPOSITORY }}:${{ steps.vars.outputs.tag }}"
+          sed -i "s|newName: .*|newName: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_BACKEND_REPOSITORY }}|" kustomization.yaml
+          sed -i "s|newTag: .*|newTag: ${{ steps.vars.outputs.tag }}|" kustomization.yaml
+        env:
+          BACKEND_CORS_ORIGINS: ${{ secrets.BACKEND_CORS_ORIGINS }}
+          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+          AWS_S3_CUSTOM_DOMAIN: ${{ secrets.AWS_S3_CUSTOM_DOMAIN }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          ACM_CERTIFICATE_ARN: ${{ secrets.ACM_CERTIFICATE_ARN }}
+          API_DOMAIN: ${{ secrets.API_DOMAIN }}
+          EKS_BACKEND_ROLE_ARN: ${{ secrets.EKS_BACKEND_ROLE_ARN }}
+
+      - name: Apply Kubernetes manifests to EKS
+        run: |
+          kubectl apply -k k8s/
+          kubectl -n theoria-ai rollout status deployment/theoria-backend --timeout=300s

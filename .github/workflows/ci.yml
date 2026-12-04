@@ -22,9 +22,9 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: theoria_test
+          POSTGRES_USER: ${{ secrets.CI_POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.CI_POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.CI_POSTGRES_DB }}
         ports:
           - 5432:5432
         options: >-
@@ -65,10 +65,10 @@ jobs:
       - name: Run pytest suite (unit + PostgreSQL API system tests)
         env:
           CI_USE_EXTERNAL_DB: "true"
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/theoria_test
-          SECRET_KEY: ci_test_super_secret_jwt_signing_key_min_32_chars
+          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER }}:${{ secrets.CI_POSTGRES_PASSWORD }}@localhost:5432/${{ secrets.CI_POSTGRES_DB }}
+          SECRET_KEY: ${{ secrets.CI_SECRET_KEY }}
           NEO4J_ENABLED: "false"
-          GEMINI_API_KEY: ""
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           pytest tests/ -v --tb=short
 
@@ -107,9 +107,9 @@ jobs:
       - name: Production Vite build
         working-directory: ${{ steps.frontend-dir.outputs.path }}
         env:
-          VITE_API_BASE_URL: https://api.theoria.example.com/api/v1
-          VITE_BACKEND_SERVER_URL: https://api.theoria.example.com
-          VITE_GOOGLE_CLIENT_ID: ""
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_BACKEND_SERVER_URL: ${{ secrets.VITE_BACKEND_SERVER_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
         run: npm run build
 
       - name: ESLint (advisory until existing lint issues are resolved)
