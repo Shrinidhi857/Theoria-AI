@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: theoria-config
+  namespace: theoria-ai
+  labels:
+    app.kubernetes.io/name: theoria-ai
+    app.kubernetes.io/part-of: theoria-ai
+data:
+  # FastAPI application metadata
+  PROJECT_NAME: "Theoria AI Engine API"
+  VERSION: "1.0.0"
+  API_V1_STR: "/api/v1"
+
+  # JWT configuration (non-secret parameters)
+  ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
+  REFRESH_TOKEN_EXPIRE_DAYS: "7"
+
+  # CORS — JSON array string required by pydantic-settings List[str]
+  # Replace with your Vercel deployment URL(s) and custom domain(s)
+  BACKEND_CORS_ORIGINS: '["https://theoria-ai.vercel.app","https://theoria.example.com"]'
+
+  # Google Gemini model configuration
+  GEMINI_MODEL: "gemini-2.5-flash"
+  GEMINI_MODELS: "gemini-2.5-flash,gemini-2.0-flash,gemini-1.5-flash"
+
+  # Per-user generation quota
+  MAX_GENERATIONS_PER_USER: "10"
+
+  # AWS S3 non-secret storage settings
+  AWS_REGION: "us-east-1"
+  AWS_S3_BUCKET: "theoria-ai-videos-prod"
+  AWS_S3_CUSTOM_DOMAIN: ""
+
+  # External Neo4j AuraDB / managed Neo4j settings
+  NEO4J_ENABLED: "true"
+  NEO4J_DATABASE: "neo4j"

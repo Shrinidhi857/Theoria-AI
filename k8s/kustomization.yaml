@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: theoria-ai
+
+# NOTE: Apply secrets separately before running `kubectl apply -k k8s/`
+# so placeholder values are never committed or applied accidentally:
+#   kubectl create secret generic theoria-secrets --namespace theoria-ai --from-env-file=backend/.env
+resources:
+  - namespace.yaml
+  - service-account.yaml
+  - configmap.yaml
+  - backend/deployment.yaml
+  - backend/service.yaml
+  - backend/hpa.yaml
+  - ingress/ingress.yaml
+
+# Override ECR repository/account/tag here or via `kustomize edit set image` in CI/CD
+images:
+  - name: 123456789012.dkr.ecr.us-east-1.amazonaws.com/theoria-ai/backend
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/theoria-ai/backend
+    newTag: v1.0.0

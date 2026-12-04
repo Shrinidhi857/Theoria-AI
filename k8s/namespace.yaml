@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: theoria-ai
+  labels:
+    app.kubernetes.io/name: theoria-ai
+    app.kubernetes.io/part-of: theoria-ai
+    app.kubernetes.io/managed-by: kubectl

@@ -1,0 +1,34 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: theoria-backend-ingress
+  namespace: theoria-ai
+  labels:
+    app.kubernetes.io/name: theoria-backend-ingress
+    app.kubernetes.io/part-of: theoria-ai
+  annotations:
+    # AWS Load Balancer Controller (EKS)
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    # Replace with your AWS ACM Certificate ARN
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:123456789012:certificate/CHANGE_ME
+    # Allow up to 300s for synchronous Manim video generation requests
+    alb.ingress.kubernetes.io/load-balancing-attributes: idle_timeout.timeout_seconds=300
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/success-codes: "200"
+spec:
+  ingressClassName: alb
+  rules:
+    # Dedicated API domain consumed by the Vercel-hosted React frontend
+    - host: api.theoria.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: theoria-backend
+                port:
+                  number: 8000
